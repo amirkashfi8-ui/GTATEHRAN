@@ -196,7 +196,7 @@
       </div>
     </div>
 
-    <!-- Bottom Right: Virtual Movement Joystick -->
+    <!-- Bottom Right: Virtual 8-Way Directional Movement Joystick -->
     <div id="joystickZone" class="absolute bottom-4 right-4 w-28 h-28 sm:w-32 sm:h-32 rounded-full bg-slate-900/55 border-2 border-slate-400/35 pointer-events-auto flex items-center justify-center backdrop-blur-sm">
       <div class="w-16 h-16 rounded-full border border-dashed border-slate-500/40 pointer-events-none"></div>
       <div id="joystickKnob" class="w-11 h-11 rounded-full bg-gradient-to-br from-amber-400 to-amber-600 border-2 border-white/70 shadow-lg absolute pointer-events-none"></div>
@@ -252,8 +252,8 @@
       </div>
 
       <div class="mt-6 pt-4 border-t border-slate-800 text-[11px] text-slate-400 leading-relaxed text-right space-y-1">
-        <div>• <strong class="text-slate-200">موبایل:</strong> جوی‌استیک برای حرکت و جهت‌دهی خودرو؛ دکمه <strong class="text-emerald-400">گاز</strong> برای حرکت ماشین.</div>
-        <div>• <strong class="text-slate-200">کیبورد:</strong> WASD/جهت‌ها، Space/کلیک شلیک، F ورود/سوار، R خشاب، Shift دویدن/گاز، Q/E تعویض سلاح.</div>
+        <div>• <strong class="text-slate-200">موبایل:</strong> جوی‌استیک ۸ جهته برای جهت‌دهی خودرو؛ دکمه‌های <strong class="text-emerald-400">گاز</strong> و <strong class="text-amber-400">ترمز</strong> برای حرکت.</div>
+        <div>• <strong class="text-slate-200">کیبورد:</strong> WASD/جهت‌ها، Space/کلیک شلیک، F ورود/سوار، R خشاب، Shift گاز/دویدن، Q/E تعویض سلاح.</div>
         <div>• <strong class="text-amber-300">خونه ستی اینا، اسلحه‌فروشی و بوتیک لباس:</strong> درگاه‌های باز با نشانگر روی نقشه و مینی‌مپ.</div>
       </div>
     </div>
@@ -437,7 +437,6 @@
           const idx = this.stepIndex++;
 
           if (this.inSetiHouse) {
-            // Warm lounge/gathering motif inside Seti's House
             const loungeNotes = [261.63, 329.63, 392.00, 440.00, 392.00, 329.63, 293.66, 349.23];
             const freq = loungeNotes[idx % loungeNotes.length];
             this.playMusicVoice(freq, 'sine', 0.34, 0.38);
@@ -712,7 +711,6 @@
     }
 
     function buildAryashahrMap() {
-      // Tile codes: 0 = road, 1 = sidewalk, 2 = solid building, 3 = park/greenery, 4 = open doorway (no water ditches)
       const grid = Array.from({ length: MAP_ROWS }, () => Array(MAP_COLS).fill(1));
       const buildings = [];
       const signs = [];
@@ -728,7 +726,6 @@
         }
       }
 
-      // Aryashahr Central Square
       for (let r = 30; r <= 34; r++) {
         for (let c = 30; c <= 34; c++) {
           grid[r][c] = (r === 32 && c === 32) ? 3 : 0;
@@ -835,7 +832,6 @@
         }
       }
 
-      // Seti's House north of central square
       for (let r = 19; r <= 21; r++) {
         for (let c = 27; c <= 30; c++) {
           grid[r][c] = 2;
@@ -858,7 +854,6 @@
         label: 'خونه ستی اینا'
       });
 
-      // Weapon Shop west of central square
       for (let r = 27; r <= 29; r++) {
         for (let c = 19; c <= 21; c++) {
           grid[r][c] = 2;
@@ -879,7 +874,6 @@
         label: 'اسلحه‌فروشی'
       });
 
-      // Clothing Boutique south of central square
       for (let r = 35; r <= 37; r++) {
         for (let c = 27; c <= 29; c++) {
           grid[r][c] = 2;
@@ -1215,7 +1209,6 @@
             forwardSpd += this.accel * 0.65 * throttle * dt;
           }
         } else {
-          // Soft natural roll deceleration
           forwardSpd *= Math.pow(0.45, dt);
         }
 
@@ -1225,11 +1218,20 @@
 
         lateralSpd *= Math.pow(0.0018, dt);
 
-        if (Math.abs(forwardSpd) > 6) {
-          const revSign = forwardSpd >= 0 ? 1 : -1;
-          const speedFactor = Math.min(1, Math.abs(forwardSpd) / 75);
-          const turnSmooth = 1 - Math.exp(-14 * dt);
-          this.angle = normalizeAngle(this.angle + steer * this.turn * revSign * speedFactor * dt * (0.65 + 0.35 * turnSmooth));
+        // 8-way directional target steering when joystick/directional input is active
+        const hasDirInput = Math.abs(steer) > 0.04 || (typeof controls.targetAngle === 'number' && !Number.isNaN(controls.targetAngle));
+        if (hasDirInput) {
+          const revSign = forwardSpd >= -4 ? 1 : -1;
+          let effectiveSteer = steer;
+          if (typeof controls.targetAngle === 'number' && !Number.isNaN(controls.targetAngle)) {
+            const desiredAngle = revSign > 0 ? controls.targetAngle : normalizeAngle(controls.targetAngle + Math.PI);
+            const angleDiff = normalizeAngle(desiredAngle - this.angle);
+            effectiveSteer = Math.max(-1, Math.min(1, angleDiff * 2.2));
+          }
+          const speedRatio = Math.min(1, Math.abs(forwardSpd) / 68);
+          const turnAuthority = 0.35 + 0.65 * speedRatio;
+          const turnSmooth = 1 - Math.exp(-15 * dt);
+          this.angle = normalizeAngle(this.angle + effectiveSteer * this.turn * revSign * turnAuthority * dt * (0.7 + 0.3 * turnSmooth));
         }
 
         if ((braking && Math.abs(forwardSpd) > 85) || Math.abs(lateralSpd) > 55) {
@@ -2071,7 +2073,7 @@
             state.player.armor = 100;
             sound.playPickup();
             markShopBuy();
-            showToast('زره ۱۰۰٪ شد', 1500);
+            showToast('زره ۱۰۰٪ شد', 1600);
           } else showToast('پول کافی نداری', 1500);
         });
         addActionBtn('تعمیر ماشین نزدیک (۱۰,۰۰۰)', 'bg-emerald-700 hover:bg-emerald-600', () => {
@@ -2143,11 +2145,34 @@
       keys: {},
       joyX: 0,
       joyY: 0,
+      joy8X: 0,
+      joy8Y: 0,
+      joy8Angle: null,
       fireHeld: false,
       sprintHeld: false,
       gasHeld: false,
       brakeHeld: false
     };
+
+    function snapTo8WayDirection(x, y, deadzone = 0.24) {
+      const mag = Math.hypot(x, y);
+      if (mag < deadzone) {
+        return { x: 0, y: 0, angle: null, active: false };
+      }
+      // Quantize continuous joystick angle into one of 8 crisp directions (45° steps)
+      const rawAngle = Math.atan2(y, x);
+      const step = Math.PI / 4;
+      const snappedIdx = Math.round(rawAngle / step);
+      const snappedAngle = normalizeAngle(snappedIdx * step);
+      const dx = Math.cos(snappedAngle);
+      const dy = Math.sin(snappedAngle);
+      return {
+        x: Math.abs(dx) < 0.15 ? 0 : Math.sign(dx),
+        y: Math.abs(dy) < 0.15 ? 0 : Math.sign(dy),
+        angle: snappedAngle,
+        active: true
+      };
+    }
 
     function setupControls() {
       window.addEventListener('keydown', (e) => {
@@ -2180,14 +2205,30 @@
           dy = (dy / d) * maxR;
         }
         joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
-        input.joyX = dx / maxR;
-        input.joyY = dy / maxR;
+        const nx = dx / maxR;
+        const ny = dy / maxR;
+        input.joyX = nx;
+        input.joyY = ny;
+
+        const dir8 = snapTo8WayDirection(nx, ny, 0.22);
+        if (dir8.active) {
+          input.joy8X = dir8.x;
+          input.joy8Y = dir8.y;
+          input.joy8Angle = dir8.angle;
+        } else {
+          input.joy8X = 0;
+          input.joy8Y = 0;
+          input.joy8Angle = null;
+        }
       };
 
       const resetJoystick = () => {
         joyPointerId = null;
         input.joyX = 0;
         input.joyY = 0;
+        input.joy8X = 0;
+        input.joy8Y = 0;
+        input.joy8Angle = null;
         if (joyKnob) joyKnob.style.transform = 'translate(0px, 0px)';
       };
 
@@ -2401,10 +2442,42 @@
       const drunkSwayY = state.drunkTimer > 0 ? Math.cos(timeSec * 2.9) * 0.42 : 0;
 
       if (state.playerCar && !state.player.dead) {
+        // Driving strictly uses Gas/Brake buttons (or Shift) for throttle/brake, and 8-way joystick/arrows for direction
+        let steerInput = 0;
+        let targetDirAngle = null;
+
+        if (input.joy8Angle !== null) {
+          targetDirAngle = input.joy8Angle;
+          steerInput = input.joy8X;
+        }
+
+        let keySteerX = 0;
+        let keySteerY = 0;
+        if (input.keys['KeyA'] || input.keys['ArrowLeft']) keySteerX -= 1;
+        if (input.keys['KeyD'] || input.keys['ArrowRight']) keySteerX += 1;
+        if (input.keys['KeyW'] || input.keys['ArrowUp']) keySteerY -= 1;
+        if (input.keys['KeyS'] || input.keys['ArrowDown']) keySteerY += 1;
+
+        if (keySteerX !== 0 || keySteerY !== 0) {
+          const snappedKeys = snapTo8WayDirection(keySteerX, keySteerY, 0.1);
+          if (snappedKeys.active) {
+            targetDirAngle = snappedKeys.angle;
+            steerInput = snappedKeys.x;
+          }
+        }
+
+        if (targetDirAngle !== null && state.drunkTimer > 0) {
+          targetDirAngle = normalizeAngle(targetDirAngle + Math.sin(timeSec * 2.6) * 0.28);
+        }
+
+        const gasActive = input.gasHeld || !!input.keys['ShiftLeft'] || !!input.keys['ShiftRight'];
+        const brakeActive = input.brakeHeld;
+
         const carControls = {
-          gas: input.gasHeld || !!input.keys['ShiftLeft'] || !!input.keys['ShiftRight'] || !!input.keys['KeyW'] || !!input.keys['ArrowUp'],
-          brake: input.brakeHeld || !!input.keys['KeyS'] || !!input.keys['ArrowDown'],
-          steer: moveX + drunkSwayX * 0.55
+          gas: gasActive,
+          brake: brakeActive,
+          steer: steerInput,
+          targetAngle: targetDirAngle
         };
         state.playerCar.update(dt, mapData.grid, carControls, true, state.particles, state.decals, () => {
           handleInteractAction();
@@ -2494,7 +2567,6 @@
         const hostileToPlayer = (p.role === 'gang' && dPlayer < 330 && !state.player.dead) ||
                                 (p.role === 'police' && state.wanted >= 1 && dPlayer < 390 && !state.player.dead);
 
-        // Gangsters and police NEVER target ordinary civilian NPCs
         let enemyTarget = null;
         if (hostileToPlayer) {
           enemyTarget = state.player;
@@ -2582,7 +2654,6 @@
           for (const v of state.vehicles) {
             if (v === state.playerCar && b.fromPlayer) continue;
             if (dist(b.x, b.y, v.x, v.y) < v.width * 0.85) {
-              // Only direct player fire damages vehicles so NPC gunfire never blows up cars
               if (b.fromPlayer) {
                 v.hp = Math.max(0, v.hp - b.damage * 0.55);
                 if (v.hp <= 0) {
@@ -2606,7 +2677,6 @@
           for (const p of state.peds) {
             if (p.dead || p === b.owner) continue;
             if (p === state.player && state.playerCar) continue;
-            // Gangsters and police never hit ordinary civilian NPCs
             if (!b.fromPlayer && p.role === 'civilian') continue;
             if (dist(b.x, b.y, p.x, p.y) < 15) {
               damagePed(p, b.damage, Math.atan2(b.vy, b.vx), b.fromPlayer);
@@ -2652,7 +2722,6 @@
         }
       }
 
-      // Smooth continuous camera tracking with ZERO walking camera shake
       const camLerp = 1 - Math.exp(-10.5 * dt);
       let targetCamX = state.player.x;
       let targetCamY = state.player.y;
@@ -3093,32 +3162,288 @@
           g.fillRect(tx + sx, ty + 34, 5, 14);
         }
       }
+
+      if (isHorizRoad && isVertRoad) {
+        g.fillStyle = 'rgba(250, 204, 21, 0.16)';
+        g.fillRect(tx + 4, ty + 4, 6, 6);
+        g.fillRect(tx + TILE_SIZE - 10, ty + 4, 6, 6);
+        g.fillRect(tx + 4, ty + TILE_SIZE - 10, 6, 6);
+        g.fillRect(tx + TILE_SIZE - 10, ty + TILE_SIZE - 10, 6, 6);
+      } else if (hash % 17 === 0) {
+        g.fillStyle = 'rgba(250, 204, 21, 0.32)';
+        g.fillRect(tx + 12, ty + TILE_SIZE - 12, 34, 8);
+      } else if (hash % 23 === 0) {
+        g.fillStyle = 'rgba(56, 189, 248, 0.24)';
+        g.fillRect(tx + 10, ty + 14, 38, 10);
+      }
     }
 
     function drawDetailedSidewalk(g, r, c, tx, ty) {
-      g.fillStyle = '#475569';
+      const hash = ((r * 73856093) ^ (c * 19349663)) >>> 0;
+      const variant = hash % 4;
+
+      const palettes = [
+        ['#555b65', '#68717b', '#858d95'],
+        ['#625f5a', '#77736b', '#918a7e'],
+        ['#505c63', '#66747b', '#849198'],
+        ['#66666a', '#79797e', '#929297']
+      ];
+      const p = palettes[variant];
+
+      g.fillStyle = '#303943';
       g.fillRect(tx, ty, TILE_SIZE, TILE_SIZE);
+      g.fillStyle = p[0];
+      g.fillRect(tx + 2, ty + 2, 60, 60);
 
-      g.fillStyle = '#526075';
-      g.fillRect(tx + 2, ty + 2, TILE_SIZE / 2 - 4, TILE_SIZE / 2 - 4);
-      g.fillRect(tx + TILE_SIZE / 2 + 1, ty + 2, TILE_SIZE / 2 - 3, TILE_SIZE / 2 - 4);
-      g.fillRect(tx + 2, ty + TILE_SIZE / 2 + 1, TILE_SIZE / 2 - 4, TILE_SIZE / 2 - 3);
-      g.fillRect(tx + TILE_SIZE / 2 + 1, ty + TILE_SIZE / 2 + 1, TILE_SIZE / 2 - 3, TILE_SIZE / 2 - 3);
+      if (variant === 0) {
+        g.fillStyle = p[1];
+        g.fillRect(tx + 4, ty + 4, 26, 25);
+        g.fillRect(tx + 33, ty + 4, 27, 25);
+        g.fillRect(tx + 4, ty + 32, 26, 28);
+        g.fillRect(tx + 33, ty + 32, 27, 28);
+        g.fillStyle = '#414852';
+        g.fillRect(tx + 31, ty + 4, 2, 56);
+        g.fillRect(tx + 4, ty + 30, 56, 2);
+      } else if (variant === 1) {
+        for (let y = 0; y < 4; y++) {
+          for (let x = 0; x < 4; x++) {
+            const px = tx + 4 + x * 15 + (y % 2 ? 7 : 0);
+            const py = ty + 4 + y * 15;
+            g.fillStyle = p[(x + y) % 2 + 1];
+            g.fillRect(px, py, 13, 13);
+            g.fillStyle = 'rgba(15,20,27,.4)';
+            g.fillRect(px, py + 12, 13, 1);
+          }
+        }
+      } else {
+        for (let y = 0; y < 4; y++) {
+          for (let x = 0; x < 4; x++) {
+            g.fillStyle = ((x + y + variant) % 2) ? p[1] : p[2];
+            g.fillRect(tx + 4 + x * 14, ty + 4 + y * 14, 12, 12);
+          }
+        }
+      }
 
-      g.fillStyle = 'rgba(15, 23, 42, 0.34)';
-      g.fillRect(tx, ty + TILE_SIZE / 2 - 1, TILE_SIZE, 2);
-      g.fillRect(tx + TILE_SIZE / 2 - 1, ty, 2, TILE_SIZE);
+      g.fillStyle = 'rgba(15,20,27,.25)';
+      g.fillRect(tx + 8 + (hash % 38), ty + 8 + ((hash >>> 5) % 38), 5, 2);
+      g.fillRect(tx + 15 + ((hash >>> 9) % 30), ty + 15 + ((hash >>> 14) % 25), 3, 3);
 
-      const topIsRoad = r > 0 && mapData.grid[r - 1][c] === 0;
-      const bottomIsRoad = r < MAP_ROWS - 1 && mapData.grid[r + 1][c] === 0;
-      const leftIsRoad = c > 0 && mapData.grid[r][c - 1] === 0;
-      const rightIsRoad = c < MAP_COLS - 1 && mapData.grid[r][c + 1] === 0;
+      if (hash % 9 === 0) {
+        const x = tx + 12 + (hash % 35);
+        const y = ty + 12 + ((hash >>> 8) % 30);
+        g.strokeStyle = 'rgba(20,25,30,.8)';
+        g.lineWidth = 1;
+        g.beginPath();
+        g.moveTo(x, y);
+        g.lineTo(x + 4, y + 5);
+        g.lineTo(x + 2, y + 10);
+        g.lineTo(x + 8, y + 15);
+        g.stroke();
+      }
 
-      g.fillStyle = '#94a3b8';
-      if (topIsRoad) g.fillRect(tx, ty, TILE_SIZE, 3);
-      if (bottomIsRoad) g.fillRect(tx, ty + TILE_SIZE - 3, TILE_SIZE, 3);
-      if (leftIsRoad) g.fillRect(tx, ty, 3, TILE_SIZE);
-      if (rightIsRoad) g.fillRect(tx + TILE_SIZE - 3, ty, 3, TILE_SIZE);
+      if (hash % 37 === 0) {
+        const x = tx + 20 + (hash % 20);
+        const y = ty + 20 + ((hash >>> 8) % 20);
+        g.fillStyle = '#353d45';
+        g.fillRect(x - 7, y - 5, 16, 11);
+        g.fillStyle = '#92999d';
+        g.fillRect(x - 6, y - 4, 14, 9);
+        g.fillStyle = '#414950';
+        for (let i = 0; i < 4; i++) g.fillRect(x - 4 + i * 4, y - 3, 1, 7);
+      }
+
+      if (hash % 11 === 0) {
+        const x = tx + 15 + (hash % 30);
+        const y = ty + 15 + ((hash >>> 10) % 30);
+        g.fillStyle = '#9b8b55';
+        g.fillRect(x, y, 4, 2);
+        g.fillStyle = '#65734a';
+        g.fillRect(x + 3, y + 2, 3, 1);
+      }
+
+      const top = r > 0 && mapData.grid[r - 1][c] === 0;
+      const bottom = r < MAP_ROWS - 1 && mapData.grid[r + 1][c] === 0;
+      const left = c > 0 && mapData.grid[r][c - 1] === 0;
+      const right = c < MAP_COLS - 1 && mapData.grid[r][c + 1] === 0;
+
+      g.fillStyle = 'rgba(0,0,0,.45)';
+      if (top) g.fillRect(tx, ty, TILE_SIZE, 6);
+      if (bottom) g.fillRect(tx, ty + 58, TILE_SIZE, 6);
+      if (left) g.fillRect(tx, ty, 6, TILE_SIZE);
+      if (right) g.fillRect(tx + 58, ty, 6, TILE_SIZE);
+
+      g.fillStyle = '#92999e';
+      if (top) g.fillRect(tx, ty + 1, TILE_SIZE, 3);
+      if (bottom) g.fillRect(tx, ty + 60, TILE_SIZE, 3);
+      if (left) g.fillRect(tx + 1, ty, 3, TILE_SIZE);
+      if (right) g.fillRect(tx + 60, ty, 3, TILE_SIZE);
+
+      g.fillStyle = '#535b63';
+      if (top) for (let x = 0; x < 64; x += 16) g.fillRect(tx + x, ty + 1, 1, 3);
+      if (bottom) for (let x = 0; x < 64; x += 16) g.fillRect(tx + x, ty + 60, 1, 3);
+      if (left) for (let y = 0; y < 64; y += 16) g.fillRect(tx + 1, ty + y, 3, 1);
+      if (right) for (let y = 0; y < 64; y += 16) g.fillRect(tx + 60, ty + y, 3, 1);
+
+      if (state.weather === 'rain') {
+        g.fillStyle = 'rgba(200,220,235,.09)';
+        g.fillRect(tx + 7, ty + 9, 18, 2);
+        g.fillRect(tx + 35, ty + 40, 19, 2);
+      }
+    }
+
+    function drawDetailedBuilding(g, b, timeSec) {
+      const bx = snapPx(b.x);
+      const by = snapPx(b.y);
+      const bw = snapPx(b.w);
+      const bh = snapPx(b.h);
+      const hash = (((bx >> 2) * 73856093) ^ ((by >> 2) * 19349663) ^ (bw * 83492791)) >>> 0;
+      const variant = hash % 4;
+      const isRain = state.weather === 'rain';
+
+      const palettes = [
+        { wall: '#384152', deck: '#4b5563', trim: '#94a3b8', accent: '#64748b' },
+        { wall: '#6b3822', deck: '#85462a', trim: '#d97706', accent: '#a15634' },
+        { wall: '#2f4550', deck: '#3f5c6b', trim: '#7dd3fc', accent: '#527688' },
+        { wall: '#4d463f', deck: '#635a50', trim: '#d6d3d1', accent: '#7c7266' }
+      ];
+      const pal = palettes[variant];
+      const wallCol = b.wallColor || pal.wall;
+      const deckCol = b.roofColor || pal.deck;
+      const trimCol = b.trimColor || pal.trim;
+
+      // Multi-step pixel drop shadow
+      g.fillStyle = 'rgba(0, 0, 0, 0.46)';
+      g.fillRect(bx + 8, by + 10, bw, bh);
+      g.fillStyle = 'rgba(0, 0, 0, 0.24)';
+      g.fillRect(bx + 12, by + 14, bw, bh);
+
+      // Exterior masonry / facade base
+      g.fillStyle = wallCol;
+      g.fillRect(bx, by, bw, bh);
+
+      // Brick / block courses along perimeter facade
+      g.fillStyle = 'rgba(15, 23, 42, 0.35)';
+      for (let x = bx + 4; x < bx + bw - 4; x += 12) {
+        g.fillRect(x, by + 1, 2, 4);
+        g.fillRect(x + 6, by + bh - 5, 2, 4);
+      }
+      for (let y = by + 4; y < by + bh - 4; y += 12) {
+        g.fillRect(bx + 1, y, 4, 2);
+        g.fillRect(bx + bw - 5, y + 6, 4, 2);
+      }
+
+      // Recessed roof deck
+      const inset = 6;
+      const rx = bx + inset;
+      const ry = by + inset;
+      const rw = Math.max(12, bw - inset * 2);
+      const rh = Math.max(12, bh - inset * 2);
+      g.fillStyle = deckCol;
+      g.fillRect(rx, ry, rw, rh);
+
+      // Roof tile/panel grid & deterministic wear
+      g.fillStyle = 'rgba(9, 13, 22, 0.22)';
+      for (let gx = rx + 16; gx < rx + rw - 8; gx += 20) {
+        g.fillRect(gx, ry + 2, 2, rh - 4);
+      }
+      for (let gy = ry + 16; gy < ry + rh - 8; gy += 20) {
+        g.fillRect(rx + 2, gy, rw - 4, 2);
+      }
+
+      // Deterministic grime, moss & roof cracks
+      g.fillStyle = 'rgba(15, 20, 27, 0.28)';
+      g.fillRect(rx + 6 + (hash % Math.max(8, rw - 24)), ry + 6 + ((hash >>> 5) % Math.max(8, rh - 24)), 10, 6);
+
+      if (hash % 3 === 0) {
+        g.fillStyle = 'rgba(74, 124, 68, 0.28)';
+        g.fillRect(rx + 8 + ((hash >>> 7) % Math.max(6, rw - 22)), ry + rh - 10, 12, 4);
+      }
+
+      if (hash % 2 === 0) {
+        const cx = rx + 14 + (hash % Math.max(8, rw - 28));
+        const cy = ry + 12 + ((hash >>> 9) % Math.max(8, rh - 24));
+        g.strokeStyle = 'rgba(15, 23, 42, 0.65)';
+        g.lineWidth = 1.5;
+        g.beginPath();
+        g.moveTo(cx, cy);
+        g.lineTo(cx + 5, cy + 4);
+        g.lineTo(cx + 3, cy + 9);
+        g.lineTo(cx + 9, cy + 13);
+        g.stroke();
+      }
+
+      // Rooftop mechanical units: AC boxes, water tank & skylight
+      const acX = rx + 10;
+      const acY = ry + 10;
+      g.fillStyle = 'rgba(0,0,0,0.35)';
+      g.fillRect(acX + 2, acY + 2, 16, 12);
+      g.fillStyle = '#cbd5e1';
+      g.fillRect(acX, acY, 16, 12);
+      g.fillStyle = '#334155';
+      g.fillRect(acX + 3, acY + 3, 10, 6);
+      g.fillStyle = '#64748b';
+      g.fillRect(acX + 5, acY + 4, 6, 4);
+
+      if (rw > 90 && rh > 80) {
+        const tankX = rx + rw - 28;
+        const tankY = ry + 12;
+        g.fillStyle = 'rgba(0,0,0,0.35)';
+        g.fillRect(tankX + 2, tankY + 2, 16, 16);
+        g.fillStyle = '#0f766e';
+        g.fillRect(tankX, tankY, 16, 16);
+        g.fillStyle = '#2dd4bf';
+        g.fillRect(tankX + 3, tankY + 3, 6, 10);
+      }
+
+      if (rw > 110 && rh > 90) {
+        const skyX = snapPx(bx + bw * 0.45);
+        const skyY = snapPx(by + bh * 0.42);
+        g.fillStyle = '#0f172a';
+        g.fillRect(skyX, skyY, 18, 12);
+        g.fillStyle = 'rgba(125, 211, 252, 0.35)';
+        g.fillRect(skyX + 2, skyY + 2, 14, 8);
+      }
+
+      // Parapet border trim
+      g.strokeStyle = trimCol;
+      g.lineWidth = 2;
+      g.strokeRect(bx + 1, by + 1, bw - 2, bh - 2);
+
+      // Front facade windows & shop doors
+      const isNight = state.timeOfDay < 6.5 || state.timeOfDay > 18.5;
+      g.fillStyle = isNight ? 'rgba(254, 240, 138, 0.55)' : 'rgba(186, 230, 253, 0.34)';
+      for (let wx = bx + 16; wx < bx + bw - 20; wx += 28) {
+        g.fillRect(wx, by + bh - 12, 12, 7);
+        g.strokeStyle = 'rgba(15, 23, 42, 0.6)';
+        g.lineWidth = 1;
+        g.strokeRect(wx, by + bh - 12, 12, 7);
+      }
+
+      // Rain sheen on roof & trim
+      if (isRain) {
+        g.fillStyle = 'rgba(224, 242, 254, 0.14)';
+        g.fillRect(rx + 6, ry + 6, rw - 12, 3);
+        g.fillRect(rx + 14, ry + 26, Math.max(12, rw - 32), 2);
+      }
+
+      // Crisp building label badge (e.g., خونه ستی اینا، اسلحه‌فروشی، بوتیک لباس)
+      if (b.label) {
+        const cx = snapPx(bx + bw / 2);
+        const cy = snapPx(by + bh / 2);
+        g.save();
+        g.font = 'bold 12px Vazirmatn, sans-serif';
+        g.textAlign = 'center';
+        const badgeW = Math.max(106, g.measureText(b.label).width + 20);
+        g.fillStyle = '#090d16';
+        g.fillRect(cx - badgeW / 2, cy - 11, badgeW, 22);
+        g.strokeStyle = trimCol;
+        g.lineWidth = 1.5;
+        g.strokeRect(cx - badgeW / 2, cy - 11, badgeW, 22);
+        g.fillStyle = '#f8fafc';
+        g.fillText(b.label, cx, cy + 4);
+        g.restore();
+      }
+      void timeSec;
     }
 
     function renderMainWorld(timeSec) {
@@ -3347,36 +3672,7 @@
       for (const b of mapData.buildings) {
         if (b.x + b.w < state.camera.x - w * 0.65 || b.x > state.camera.x + w * 0.65 ||
             b.y + b.h < state.camera.y - h * 0.65 || b.y > state.camera.y + h * 0.65) continue;
-
-        ctx.fillStyle = 'rgba(0,0,0,0.45)';
-        ctx.fillRect(b.x + 8, b.y + 10, b.w, b.h);
-
-        ctx.fillStyle = b.wallColor;
-        ctx.fillRect(b.x, b.y, b.w, b.h);
-
-        ctx.fillStyle = b.roofColor;
-        ctx.fillRect(b.x + 6, b.y + 6, b.w - 12, b.h - 12);
-
-        ctx.strokeStyle = b.trimColor;
-        ctx.lineWidth = 2;
-        ctx.strokeRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2);
-
-        ctx.fillStyle = 'rgba(254, 240, 138, 0.28)';
-        for (let wx = b.x + 16; wx < b.x + b.w - 20; wx += 28) {
-          ctx.fillRect(wx, b.y + b.h - 14, 12, 8);
-        }
-
-        if (b.label) {
-          ctx.font = 'bold 12px Vazirmatn, sans-serif';
-          ctx.textAlign = 'center';
-          ctx.fillStyle = '#0f172a';
-          ctx.fillRect(b.x + b.w / 2 - 52, b.y + b.h / 2 - 11, 104, 22);
-          ctx.strokeStyle = b.trimColor;
-          ctx.lineWidth = 1.5;
-          ctx.strokeRect(b.x + b.w / 2 - 52, b.y + b.h / 2 - 11, 104, 22);
-          ctx.fillStyle = '#f8fafc';
-          ctx.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2 + 4);
-        }
+        drawDetailedBuilding(ctx, b, timeSec);
       }
 
       for (const s of mapData.signs) {
