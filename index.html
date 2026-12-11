@@ -989,17 +989,25 @@
       return true;
     }
 
-    function findRoadSpot(grid, nearX, nearY, minDist = 240) {
-      for (let i = 0; i < 120; i++) {
+    function findRoadSpot(grid, nearX, nearY, minDist = 240, maxDist = Infinity) {
+      let fallback = { x: 32 * TILE_SIZE, y: 25 * TILE_SIZE };
+      let bestScore = -Infinity;
+      for (let i = 0; i < 160; i++) {
         const c = Math.floor(Math.random() * (MAP_COLS - 4)) + 2;
         const r = Math.floor(Math.random() * (MAP_ROWS - 4)) + 2;
         if (grid[r][c] === 0) {
           const x = (c + 0.5) * TILE_SIZE;
           const y = (r + 0.5) * TILE_SIZE;
-          if (dist(x, y, nearX, nearY) >= minDist) return { x, y };
+          const d = dist(x, y, nearX, nearY);
+          if (d >= minDist && d <= maxDist) return { x, y };
+          const score = d >= minDist ? (100000 - Math.abs(d - (minDist + 140))) : (d - 50000);
+          if (score > bestScore) {
+            bestScore = score;
+            fallback = { x, y };
+          }
         }
       }
-      return { x: 32 * TILE_SIZE, y: 25 * TILE_SIZE };
+      return fallback;
     }
 
     // =========================================================================
@@ -1086,6 +1094,7 @@
         this.vy = 0;
         this.driver = opts.driver || null;
         this.isPolice = !!opts.isPolice;
+        this.deployedOfficers = !!opts.deployedOfficers;
         this.aiTurnTimer = randRange(1.0, 3.0);
         this.aiDir = Math.random() < 0.5 ? 1 : -1;
         this.sirenPhase = Math.random() * Math.PI * 2;
@@ -1099,7 +1108,7 @@
         return this.vx * Math.cos(this.angle) + this.vy * Math.sin(this.angle);
       }
 
-      update(dt, grid, controls, isPlayerDriving, particles, decals, onPlayerExitForced) {
+      update(dt, grid, controls, isPlayerDriving, particles, decals, onPlayerExitForced, pursuitTarget = null) {
         if (this.collisionCooldown > 0) {
           this.collisionCooldown = Math.max(0, this.collisionCooldown - dt);
         }
@@ -1179,6 +1188,16 @@
           }
           steer = controls.steer;
           if (this.isPolice) this.sirenPhase += dt * 11;
+        } else if (this.isPolice && pursuitTarget && this.driver === 'traffic') {
+          this.sirenPhase += dt * 14;
+          const dx = pursuitTarget.x - this.x;
+          const dy = pursuitTarget.y - this.y;
+          const d = Math.hypot(dx, dy);
+          const desiredAngle = Math.atan2(dy, dx);
+          const diff = normalizeAngle(desiredAngle - this.angle);
+          steer = Math.max(-1, Math.min(1, diff * 2.4));
+          throttle = d > 95 ? 0.68 : (d > 58 ? 0.35 : -0.2);
+          if (d <= 62 && this.forwardSpeed() > 35) braking = true;
         } else if (this.driver === 'traffic') {
           this.aiTurnTimer -= dt;
           throttle = 0.24;
@@ -1212,7 +1231,7 @@
           forwardSpd *= Math.pow(0.45, dt);
         }
 
-        const maxFwd = this.maxSpeed;
+        const maxFwd = (this.isPolice && pursuitTarget && !isPlayerDriving) ? this.maxSpeed * 0.88 : this.maxSpeed;
         const maxRev = -this.maxSpeed * 0.42;
         forwardSpd = Math.max(maxRev, Math.min(maxFwd, forwardSpd));
 
@@ -1366,6 +1385,10 @@
                 if (!a.exploded && a === playerCar) a.hp = Math.max(0, a.hp - dmg);
                 if (!b.exploded && b === playerCar) b.hp = Math.max(0, b.hp - dmg);
 
+                if (impactStrength > 95) {
+                  raiseWantedLevel(0.35, 'خرابکاری و تصادف شدید در خیابان!');
+                }
+
                 sound.playCrash();
 
                 const midX = (a.x + b.x) * 0.5;
@@ -1407,6 +1430,10 @@
       car.fireTimer = 2.4;
       sound.playExplosion();
       state.camera.shake = Math.max(state.camera.shake, 12);
+
+      if (playerWasInside || (state.player && dist(car.x, car.y, state.player.x, state.player.y) < 190)) {
+        raiseWantedLevel(1.25, 'انفجار خودرو در آریاشهر! پلیس اعزام شد');
+      }
 
       state.decals.push({
         type: 'scorch',
@@ -1451,6 +1478,7 @@
       money: 50000,
       wanted: 0,
       wantedTimer: 0,
+      policeSpawnCooldown: 0,
       drunkTimer: 0,
       timeOfDay: 13.5,
       weather: 'clear',
@@ -1523,6 +1551,58 @@
       updateMissionUI();
     }
 
+    function spawnPoliceUnitNearPlayer(forceCar = true) {
+      if (!state.player || state.player.dead) return;
+      const px = state.player.x;
+      const py = state.player.y;
+
+      const activePoliceCars = state.vehicles.filter((v) => v.isPolice && !v.exploded);
+      const activeOfficers = state.peds.filter((p) => !p.dead && p.role === 'police');
+      const maxCars = Math.min(4, Math.max(1, Math.ceil(state.wanted)));
+      const maxOfficers = Math.min(8, Math.max(2, Math.ceil(state.wanted) * 2));
+
+      if (forceCar && activePoliceCars.length < maxCars) {
+        const carSpot = findRoadSpot(mapData.grid, px, py, 165, 360);
+        const ang = Math.atan2(py - carSpot.y, px - carSpot.x);
+        const patrolCar = new VehicleEntity(carSpot.x, carSpot.y, ang, 'peugeot405', {
+          isPolice: true,
+          driver: 'traffic',
+          bodyColor: '#0284c7'
+        });
+        patrolCar.bodyColor = '#0284c7';
+        patrolCar.roofColor = '#f8fafc';
+        state.vehicles.push(patrolCar);
+      }
+
+      if (activeOfficers.length < maxOfficers) {
+        let offSpot = findRoadSpot(mapData.grid, px, py, 145, 320);
+        if (!isPointWalkable(mapData.grid, offSpot.x, offSpot.y, 10)) {
+          offSpot = { x: px + 160, y: py + 120 };
+        }
+        const officer = new PedEntity(offSpot.x, offSpot.y, 'police');
+        officer.panicTimer = 8.0;
+        officer.alertPos = { x: px, y: py };
+        state.peds.push(officer);
+      }
+    }
+
+    function raiseWantedLevel(amount, reasonMsg = null) {
+      const prevStars = Math.floor(state.wanted);
+      state.wanted = Math.min(5, Math.max(1, state.wanted + amount));
+      state.wantedTimer = 14;
+      const newStars = Math.floor(state.wanted);
+
+      if (newStars > prevStars || prevStars === 0) {
+        spawnPoliceUnitNearPlayer(true);
+        state.policeSpawnCooldown = 1.4;
+        if (reasonMsg) {
+          showToast(reasonMsg, 2200);
+        } else {
+          showToast(`سطح تحت تعقیب: ${newStars} ستاره — پلیس در راهه!`, 2000);
+        }
+      }
+    }
+
     function initWorldEntities(saved = null) {
       const startX = saved && typeof saved.x === 'number' ? saved.x : 30 * TILE_SIZE;
       const startY = saved && typeof saved.y === 'number' ? saved.y : 24 * TILE_SIZE;
@@ -1530,6 +1610,7 @@
       state.money = saved && typeof saved.money === 'number' ? saved.money : 50000;
       state.wanted = saved && typeof saved.wanted === 'number' ? saved.wanted : 0;
       state.wantedTimer = 0;
+      state.policeSpawnCooldown = 0;
       state.drunkTimer = saved && typeof saved.drunkTimer === 'number' ? saved.drunkTimer : 0;
       state.timeOfDay = saved && typeof saved.timeOfDay === 'number' ? saved.timeOfDay : 13.5;
       state.weather = saved && saved.weather ? saved.weather : 'clear';
@@ -1579,6 +1660,10 @@
       for (let i = 0; i < 48; i++) {
         const spot = findRoadSpot(mapData.grid, startX, startY, 140);
         state.peds.push(new PedEntity(spot.x, spot.y, (i % 4 === 0) ? 'gang' : 'civilian'));
+      }
+
+      if (state.wanted >= 1) {
+        spawnPoliceUnitNearPlayer(true);
       }
 
       const pickupTypes = ['cash', 'health', 'weapon', 'armor', 'ammo'];
@@ -1734,8 +1819,8 @@
         if (byPlayer && ped.role !== 'player') {
           const reward = ped.role === 'police' ? 12000 : (ped.role === 'gang' ? 8000 : 4000);
           state.money += reward;
-          state.wanted = Math.min(5, state.wanted + (ped.role === 'police' ? 1.5 : 0.75));
-          state.wantedTimer = 16;
+          const wantedGain = ped.role === 'police' ? 1.5 : (ped.role === 'civilian' ? 1.15 : 0.85);
+          raiseWantedLevel(wantedGain);
 
           if (MISSIONS[state.missionIdx] && MISSIONS[state.missionIdx].type === 'street_action') {
             state.missionProgress++;
@@ -2481,7 +2566,7 @@
         };
         state.playerCar.update(dt, mapData.grid, carControls, true, state.particles, state.decals, () => {
           handleInteractAction();
-        });
+        }, state.player);
         state.player.x = state.playerCar.x;
         state.player.y = state.playerCar.y;
         state.player.angle = state.playerCar.angle;
@@ -2536,7 +2621,26 @@
 
       for (const v of state.vehicles) {
         if (v === state.playerCar) continue;
-        v.update(dt, mapData.grid, { gas: false, brake: false, steer: 0 }, false, state.particles, state.decals, null);
+        const targetForPolice = (v.isPolice && state.wanted >= 1 && !state.player.dead) ? state.player : null;
+        v.update(dt, mapData.grid, { gas: false, brake: false, steer: 0 }, false, state.particles, state.decals, null, targetForPolice);
+
+        if (v.isPolice && !v.exploded && !v.deployedOfficers && state.wanted >= 1 && !state.player.dead) {
+          const dP = dist(v.x, v.y, state.player.x, state.player.y);
+          if (dP < 165) {
+            v.deployedOfficers = true;
+            const count = state.wanted >= 3 ? 2 : 1;
+            for (let k = 0; k < count; k++) {
+              const ox = v.x + (k === 0 ? -18 : 18);
+              const oy = v.y + (k === 0 ? 14 : -14);
+              const wx = isPointWalkable(mapData.grid, ox, oy, 10) ? ox : v.x;
+              const wy = isPointWalkable(mapData.grid, ox, oy, 10) ? oy : v.y;
+              const off = new PedEntity(wx, wy, 'police');
+              off.panicTimer = 9.0;
+              off.alertPos = { x: state.player.x, y: state.player.y };
+              state.peds.push(off);
+            }
+          }
+        }
       }
 
       resolveVehicleToVehicleCollisions(state.vehicles, state.particles, state.playerCar);
@@ -2565,7 +2669,7 @@
         const dPlayer = dist(p.x, p.y, state.player.x, state.player.y);
         const isArmedLawOrGang = (p.role === 'gang' || p.role === 'police');
         const hostileToPlayer = (p.role === 'gang' && dPlayer < 330 && !state.player.dead) ||
-                                (p.role === 'police' && state.wanted >= 1 && dPlayer < 390 && !state.player.dead);
+                                (p.role === 'police' && state.wanted >= 1 && dPlayer < 460 && !state.player.dead);
 
         let enemyTarget = null;
         if (hostileToPlayer) {
@@ -2592,16 +2696,16 @@
           if (p.reactionDelay <= 0) {
             const strafeAngle = normalizeAngle(aimAngle + (Math.PI * 0.45) * p.strafeDir);
             const moveAng = dEnemy > 155 ? aimAngle : (dEnemy < 85 ? normalizeAngle(aimAngle + Math.PI) : strafeAngle);
-            const spd = 92;
+            const spd = p.role === 'police' ? 112 : 92;
             const nx = p.x + Math.cos(moveAng) * spd * dt;
             const ny = p.y + Math.sin(moveAng) * spd * dt;
             if (isPointWalkable(mapData.grid, nx, p.y, 10)) p.x = nx;
             if (isPointWalkable(mapData.grid, p.x, ny, 10)) p.y = ny;
-            p.walkPhase += dt * 8.2;
+            p.walkPhase += dt * 8.6;
 
-            if (p.fireCooldown <= 0 && dEnemy < 350) {
+            if (p.fireCooldown <= 0 && dEnemy < 380) {
               fireWeapon(p, false);
-              p.fireCooldown = p.role === 'police' ? randRange(0.75, 1.25) : randRange(0.95, 1.55);
+              p.fireCooldown = p.role === 'police' ? randRange(0.68, 1.15) : randRange(0.95, 1.55);
             }
           }
         } else if (p.panicTimer > 0 && p.alertPos) {
@@ -2658,6 +2762,8 @@
                 v.hp = Math.max(0, v.hp - b.damage * 0.55);
                 if (v.hp <= 0) {
                   triggerVehicleExplosion(v, state.particles, v === state.playerCar);
+                } else if (Math.random() < 0.35) {
+                  raiseWantedLevel(0.25);
                 }
               }
               for (let k = 0; k < 3; k++) {
@@ -2701,24 +2807,31 @@
         state.decals.splice(0, state.decals.length - 260);
       }
 
+      if (state.policeSpawnCooldown > 0) {
+        state.policeSpawnCooldown = Math.max(0, state.policeSpawnCooldown - dt);
+      }
+
       if (state.wanted > 0) {
-        state.wantedTimer -= dt;
+        const anyPoliceClose = state.peds.some((p) => !p.dead && p.role === 'police' && dist(p.x, p.y, state.player.x, state.player.y) < 420) ||
+                               state.vehicles.some((v) => !v.exploded && v.isPolice && dist(v.x, v.y, state.player.x, state.player.y) < 420);
+        const decayRate = anyPoliceClose ? 0.35 : 1.15;
+        state.wantedTimer -= dt * decayRate;
         if (state.wantedTimer <= 0) {
           state.wanted = Math.max(0, state.wanted - 1);
-          state.wantedTimer = 14;
-          if (state.wanted === 0 && MISSIONS[state.missionIdx] && MISSIONS[state.missionIdx].type === 'delivery_or_escape') {
-            completeMission();
+          state.wantedTimer = anyPoliceClose ? 15 : 9;
+          if (state.wanted === 0) {
+            showToast('از دید پلیس فرار کردی؛ سطح تعقیب صفر شد', 2000);
+            if (MISSIONS[state.missionIdx] && MISSIONS[state.missionIdx].type === 'delivery_or_escape') {
+              completeMission();
+            }
           }
         }
-        const policeCount = state.vehicles.filter((v) => v.isPolice).length;
-        if (policeCount < Math.min(4, Math.ceil(state.wanted))) {
-          const spot = findRoadSpot(mapData.grid, state.player.x, state.player.y, 320);
-          state.vehicles.push(new VehicleEntity(spot.x, spot.y, 0, 'peugeot405', {
-            isPolice: true,
-            driver: 'traffic'
-          }));
-          const pSpot = findRoadSpot(mapData.grid, state.player.x, state.player.y, 240);
-          state.peds.push(new PedEntity(pSpot.x, pSpot.y, 'police'));
+
+        const policeCount = state.vehicles.filter((v) => v.isPolice && !v.exploded).length;
+        const officerCount = state.peds.filter((p) => !p.dead && p.role === 'police').length;
+        if (state.policeSpawnCooldown <= 0 && (policeCount < Math.min(4, Math.ceil(state.wanted)) || officerCount < Math.min(8, Math.ceil(state.wanted) * 2))) {
+          spawnPoliceUnitNearPlayer(policeCount < Math.min(4, Math.ceil(state.wanted)));
+          state.policeSpawnCooldown = 3.2;
         }
       }
 
@@ -3749,6 +3862,15 @@
       for (const hHouse of mapData.interiors) {
         mctx.fillStyle = hHouse.color;
         mctx.fillRect(Math.round(hHouse.doorX * scaleX) - 2, Math.round(hHouse.doorY * scaleY) - 2, 5, 5);
+      }
+
+      if (state.wanted >= 1) {
+        mctx.fillStyle = '#38bdf8';
+        for (const v of state.vehicles) {
+          if (v.isPolice && !v.exploded) {
+            mctx.fillRect(Math.round(v.x * scaleX) - 2, Math.round(v.y * scaleY) - 2, 4, 4);
+          }
+        }
       }
 
       if (state.deliverySpot) {
