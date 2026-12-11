@@ -13,7 +13,7 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;600;800;900&display=swap" rel="stylesheet">
   <style>
-    /* Prevent accidental scrolling, text selection, and browser gestures on touch & desktop */
+    /* Prevent accidental scrolling, selection, and browser gestures across touch & desktop */
     * {
       box-sizing: border-box;
       user-select: none;
@@ -68,7 +68,7 @@
 
   <!-- In-Game HUD -->
   <div id="hudLayer" class="fixed inset-0 pointer-events-none hidden z-10">
-    <!-- Top Right: Menu at top-right next to top minimap area, Sound directly below Menu, Weather directly below Sound -->
+    <!-- Top Right Stack: Menu at top-right, Sound directly below Menu, Weather directly below Sound -->
     <div class="fixed top-2 right-2 z-20 flex flex-col items-end gap-1 pointer-events-auto">
       <button id="btnPause" type="button" class="pixel-panel touch-btn px-2 py-0.5 rounded-lg text-[10px] font-bold text-slate-200">
         منو
@@ -81,15 +81,15 @@
       </button>
     </div>
 
-    <!-- Top Center: Compact Minimap positioned cleanly at the top with zero overlap -->
+    <!-- Top Center: Compact Minimap positioned cleanly at top-center with zero overlap -->
     <div class="fixed top-2 left-1/2 -translate-x-1/2 z-10 flex flex-col items-center pointer-events-none">
       <div class="pixel-panel rounded-lg p-1">
-        <canvas id="minimapCanvas" width="84" height="84" class="w-[68px] h-[68px] sm:w-[86px] sm:h-[86px] rounded bg-slate-950 block"></canvas>
+        <canvas id="minimapCanvas" width="84" height="84" class="w-[66px] h-[66px] sm:w-[82px] sm:h-[82px] rounded bg-slate-950 block"></canvas>
         <div class="text-[7px] sm:text-[8px] text-center text-slate-300 mt-0.5 font-bold whitespace-nowrap">بنفش: ستی | نارنجی: اسلحه | صورتی: لباس</div>
       </div>
     </div>
 
-    <!-- Top Left: Health / Armor / Cash Panel + Compact Mission Panel -->
+    <!-- Top Left: Health / Armor / Cash / Wanted + Mission & Radio Controls -->
     <div class="fixed top-2 left-2 z-10 flex flex-col gap-1 w-28 sm:w-44">
       <div class="pixel-panel rounded-xl p-1.5 flex flex-col gap-0.5">
         <div class="flex items-center justify-between gap-1 text-[9px] sm:text-[10px] font-extrabold">
@@ -132,6 +132,12 @@
         </div>
         <p id="missionDesc" class="text-slate-200 mt-0.5 leading-tight text-[8px] sm:text-[9px]">برو شمال میدان مرکزی و وارد خونه ستی اینا شو.</p>
       </div>
+
+      <!-- Compact Built-in Radio Switcher (Synth / Jazz / Rock / Off) -->
+      <button id="btnRadio" type="button" class="pixel-panel touch-btn rounded-xl px-2 py-1 text-[8px] sm:text-[9px] font-extrabold text-fuchsia-300 flex items-center justify-between gap-1 pointer-events-auto truncate">
+        <span class="truncate" id="radioChannelLabel">رادیو: سینث</span>
+        <span class="text-[7px] text-slate-400 shrink-0">تغییر</span>
+      </button>
     </div>
 
     <!-- Center Toast Banner -->
@@ -233,7 +239,7 @@
         TEHRAN <span class="text-amber-400">CRIME</span>
       </h1>
       <p class="text-xs sm:text-sm text-slate-300 mb-6 leading-relaxed">
-        دنیای باز پیکسل‌آرت در ۵ محله آریاشهر، ۶ خودروی ایرانی، درگیری‌های خیابانی، خرید سلاح و لباس و دورهمی خونه ستی اینا
+        دنیای باز پیکسل‌آرت در ۵ محله آریاشهر، ۶ خودروی ایرانی، درگیری‌های خیابانی، رادیو، خرید سلاح و لباس و دورهمی خونه ستی اینا
       </p>
 
       <div class="flex flex-col gap-3">
@@ -345,14 +351,26 @@
     }
 
     // =========================================================================
-    // 1. PROCEDURAL WEB AUDIO ENGINE
+    // 1. PROCEDURAL WEB AUDIO ENGINE + MULTI-CHANNEL RADIO & SETI'S HOUSE MUSIC
     // =========================================================================
+    const RADIO_CHANNELS = [
+      { id: 'synth', label: 'سینث' },
+      { id: 'jazz', label: 'جاز' },
+      { id: 'rock', label: 'راک' },
+      { id: 'off', label: 'خاموش' }
+    ];
+
     class ProceduralAudio {
       constructor() {
         this.ctx = null;
         this.muted = false;
         this.engineOsc = null;
         this.engineGain = null;
+        this.musicGain = null;
+        this.musicTimer = null;
+        this.stepIndex = 0;
+        this.channelIdx = 0;
+        this.inSetiHouse = false;
       }
 
       init() {
@@ -361,6 +379,7 @@
             const AudioCtx = window.AudioContext || window.webkitAudioContext;
             if (AudioCtx) {
               this.ctx = new AudioCtx();
+
               this.engineOsc = this.ctx.createOscillator();
               this.engineGain = this.ctx.createGain();
               this.engineOsc.type = 'sawtooth';
@@ -369,6 +388,12 @@
               this.engineOsc.connect(this.engineGain);
               this.engineGain.connect(this.ctx.destination);
               this.engineOsc.start();
+
+              this.musicGain = this.ctx.createGain();
+              this.musicGain.gain.setValueAtTime(0.045, this.ctx.currentTime);
+              this.musicGain.connect(this.ctx.destination);
+
+              this.startMusicSequencer();
             }
           }
           if (this.ctx && this.ctx.state === 'suspended') {
@@ -377,12 +402,103 @@
         } catch (err) {}
       }
 
+      getCurrentChannel() {
+        return RADIO_CHANNELS[this.channelIdx] || RADIO_CHANNELS[0];
+      }
+
+      cycleChannel() {
+        this.channelIdx = (this.channelIdx + 1) % RADIO_CHANNELS.length;
+        return this.getCurrentChannel();
+      }
+
+      setSetiHouseMode(active) {
+        this.inSetiHouse = !!active;
+        this.stepIndex = 0;
+      }
+
+      startMusicSequencer() {
+        if (this.musicTimer) clearInterval(this.musicTimer);
+        this.musicTimer = setInterval(() => {
+          this.tickMusicNote();
+        }, 280);
+      }
+
+      tickMusicNote() {
+        if (!this.ctx || !this.musicGain) return;
+        try {
+          const now = this.ctx.currentTime;
+          const shouldPlay = !this.muted && (this.inSetiHouse || this.getCurrentChannel().id !== 'off');
+          if (!shouldPlay) {
+            this.musicGain.gain.setTargetAtTime(0.0001, now, 0.06);
+            return;
+          }
+
+          this.musicGain.gain.setTargetAtTime(this.inSetiHouse ? 0.04 : 0.032, now, 0.08);
+          const idx = this.stepIndex++;
+
+          if (this.inSetiHouse) {
+            // Warm lounge/gathering motif inside Seti's House
+            const loungeNotes = [261.63, 329.63, 392.00, 440.00, 392.00, 329.63, 293.66, 349.23];
+            const freq = loungeNotes[idx % loungeNotes.length];
+            this.playMusicVoice(freq, 'sine', 0.34, 0.38);
+            if (idx % 4 === 0) {
+              this.playMusicVoice(freq * 0.5, 'triangle', 0.55, 0.28);
+            }
+            return;
+          }
+
+          const ch = this.getCurrentChannel().id;
+          if (ch === 'synth') {
+            const synthBass = [110, 110, 130.81, 146.83, 164.81, 146.83, 130.81, 98.0];
+            const synthLead = [440, 523.25, 659.25, 587.33, 523.25, 440, 392, 440];
+            this.playMusicVoice(synthBass[idx % synthBass.length], 'sawtooth', 0.22, 0.25);
+            if (idx % 2 === 0) {
+              this.playMusicVoice(synthLead[idx % synthLead.length], 'triangle', 0.2, 0.2);
+            }
+          } else if (ch === 'jazz') {
+            const jazzWalk = [146.83, 174.61, 196.00, 220.00, 261.63, 220.00, 196.00, 164.81];
+            const jazzChord = [587.33, 698.46, 880.00, 783.99];
+            this.playMusicVoice(jazzWalk[idx % jazzWalk.length], 'triangle', 0.26, 0.28);
+            if (idx % 2 === 1) {
+              this.playMusicVoice(jazzChord[Math.floor(idx / 2) % jazzChord.length], 'sine', 0.24, 0.22);
+            }
+          } else if (ch === 'rock') {
+            const rockRiff = [164.81, 164.81, 196.00, 220.00, 164.81, 246.94, 220.00, 196.00];
+            this.playMusicVoice(rockRiff[idx % rockRiff.length], 'sawtooth', 0.19, 0.3);
+            if (idx % 2 === 0) {
+              this.playMusicVoice(rockRiff[idx % rockRiff.length] * 2, 'square', 0.1, 0.14);
+            }
+          }
+        } catch (err) {}
+      }
+
+      playMusicVoice(freq, type, duration, gainScale = 0.25) {
+        if (!this.ctx || !this.musicGain || this.muted) return;
+        try {
+          const now = this.ctx.currentTime;
+          const osc = this.ctx.createOscillator();
+          const g = this.ctx.createGain();
+          osc.type = type;
+          osc.frequency.setValueAtTime(freq, now);
+          g.gain.setValueAtTime(0.001, now);
+          g.gain.linearRampToValueAtTime(gainScale, now + 0.025);
+          g.gain.exponentialRampToValueAtTime(0.0008, now + duration);
+          osc.connect(g);
+          g.connect(this.musicGain);
+          osc.start(now);
+          osc.stop(now + duration + 0.02);
+        } catch (err) {}
+      }
+
       toggleMute() {
         this.muted = !this.muted;
-        if (this.muted && this.engineGain && this.ctx) {
-          try {
-            this.engineGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.04);
-          } catch (err) {}
+        if (this.muted) {
+          if (this.engineGain && this.ctx) {
+            try { this.engineGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.04); } catch (err) {}
+          }
+          if (this.musicGain && this.ctx) {
+            try { this.musicGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.04); } catch (err) {}
+          }
         }
         return this.muted;
       }
@@ -397,7 +513,7 @@
           }
           const clamped = Math.max(0, Math.min(1.2, speedRatio));
           this.engineOsc.frequency.setTargetAtTime(48 + clamped * 78, now, 0.06);
-          this.engineGain.gain.setTargetAtTime(0.018 + clamped * 0.025, now, 0.08);
+          this.engineGain.gain.setTargetAtTime(0.016 + clamped * 0.022, now, 0.08);
         } catch (err) {}
       }
 
@@ -539,32 +655,32 @@
     const CAR_SPECS = {
       pride131: {
         id: 'pride131', name: 'پراید ۱۳۱', length: 42, width: 22,
-        maxSpeed: 215, accel: 420, brake: 760, turn: 2.5, maxHp: 110,
+        maxSpeed: 215, accel: 460, brake: 780, turn: 2.65, maxHp: 110,
         bodyColor: '#e2e8f0', roofColor: '#cbd5e1', glassColor: '#0f172a'
       },
       paykan: {
         id: 'paykan', name: 'پیکان', length: 46, width: 22,
-        maxSpeed: 228, accel: 415, brake: 740, turn: 2.35, maxHp: 130,
+        maxSpeed: 228, accel: 450, brake: 760, turn: 2.5, maxHp: 130,
         bodyColor: '#d97706', roofColor: '#b45309', glassColor: '#111827'
       },
       peugeot405: {
         id: 'peugeot405', name: 'پژو ۴۰۵', length: 48, width: 23,
-        maxSpeed: 248, accel: 470, brake: 840, turn: 2.45, maxHp: 140,
+        maxSpeed: 248, accel: 510, brake: 860, turn: 2.6, maxHp: 140,
         bodyColor: '#991b1b', roofColor: '#7f1d1d', glassColor: '#0c1118'
       },
       samand: {
         id: 'samand', name: 'سمند', length: 49, width: 24,
-        maxSpeed: 256, accel: 490, brake: 870, turn: 2.4, maxHp: 155,
+        maxSpeed: 256, accel: 530, brake: 890, turn: 2.55, maxHp: 155,
         bodyColor: '#1e3a8a', roofColor: '#172554', glassColor: '#0b1017'
       },
       peugeotPars: {
         id: 'peugeotPars', name: 'پژو پارس', length: 49, width: 24,
-        maxSpeed: 266, accel: 510, brake: 910, turn: 2.48, maxHp: 160,
+        maxSpeed: 266, accel: 550, brake: 920, turn: 2.62, maxHp: 160,
         bodyColor: '#334155', roofColor: '#1e293b', glassColor: '#090d14'
       },
       paykanPickup: {
         id: 'paykanPickup', name: 'وانت پیکان', length: 50, width: 23,
-        maxSpeed: 230, accel: 440, brake: 750, turn: 2.25, maxHp: 165,
+        maxSpeed: 230, accel: 470, brake: 780, turn: 2.4, maxHp: 165,
         bodyColor: '#3f6212', roofColor: '#365314', glassColor: '#0f172a'
       }
     };
@@ -1071,11 +1187,11 @@
           if (this.isPolice) this.sirenPhase += dt * 11;
         } else if (this.driver === 'traffic') {
           this.aiTurnTimer -= dt;
-          throttle = 0.42;
+          throttle = 0.24;
           if (this.isPolice) this.sirenPhase += dt * 10;
           if (this.aiTurnTimer <= 0) {
-            this.aiTurnTimer = randRange(1.4, 3.2);
-            steer = randRange(-0.45, 0.45);
+            this.aiTurnTimer = randRange(1.8, 3.6);
+            steer = randRange(-0.22, 0.22);
           }
         } else {
           this.vx *= Math.pow(0.04, dt);
@@ -1099,19 +1215,21 @@
             forwardSpd += this.accel * 0.65 * throttle * dt;
           }
         } else {
-          forwardSpd *= Math.pow(0.35, dt);
+          // Soft natural roll deceleration
+          forwardSpd *= Math.pow(0.45, dt);
         }
 
         const maxFwd = this.maxSpeed;
         const maxRev = -this.maxSpeed * 0.42;
         forwardSpd = Math.max(maxRev, Math.min(maxFwd, forwardSpd));
 
-        lateralSpd *= Math.pow(0.002, dt);
+        lateralSpd *= Math.pow(0.0018, dt);
 
-        if (Math.abs(forwardSpd) > 8) {
+        if (Math.abs(forwardSpd) > 6) {
           const revSign = forwardSpd >= 0 ? 1 : -1;
-          const speedFactor = Math.min(1, Math.abs(forwardSpd) / 90);
-          this.angle = normalizeAngle(this.angle + steer * this.turn * revSign * speedFactor * dt);
+          const speedFactor = Math.min(1, Math.abs(forwardSpd) / 75);
+          const turnSmooth = 1 - Math.exp(-14 * dt);
+          this.angle = normalizeAngle(this.angle + steer * this.turn * revSign * speedFactor * dt * (0.65 + 0.35 * turnSmooth));
         }
 
         if ((braking && Math.abs(forwardSpd) > 85) || Math.abs(lateralSpd) > 55) {
@@ -1168,14 +1286,15 @@
           this.y = nextY;
         } else {
           const impactSpeed = Math.hypot(this.vx, this.vy);
-          this.vx *= -0.28;
-          this.vy *= -0.28;
+          this.vx *= -0.22;
+          this.vy *= -0.22;
           if (this.driver === 'traffic') {
             this.angle = normalizeAngle(this.angle + Math.PI * 0.5 * this.aiDir);
-          }
-          if (impactSpeed > 75 && this.collisionCooldown <= 0) {
+            this.vx = Math.cos(this.angle) * 32;
+            this.vy = Math.sin(this.angle) * 32;
+          } else if (impactSpeed > 85 && this.collisionCooldown <= 0) {
             this.collisionCooldown = 0.25;
-            const dmg = Math.min(28, (impactSpeed - 70) * 0.14);
+            const dmg = Math.min(24, (impactSpeed - 80) * 0.12);
             this.hp = Math.max(0, this.hp - dmg);
             sound.playCrash();
             for (let k = 0; k < 5; k++) {
@@ -1236,13 +1355,14 @@
               b.vy += (impulse / massB) * ny;
 
               const impactStrength = Math.abs(relNormalVel);
-              if (impactStrength > 35 && (a.collisionCooldown <= 0 || b.collisionCooldown <= 0)) {
-                a.collisionCooldown = 0.18;
-                b.collisionCooldown = 0.18;
+              const involvesPlayer = (a === playerCar || b === playerCar || a.driver === 'player' || b.driver === 'player');
+              if (impactStrength > 55 && involvesPlayer && (a.collisionCooldown <= 0 || b.collisionCooldown <= 0)) {
+                a.collisionCooldown = 0.22;
+                b.collisionCooldown = 0.22;
 
-                const dmg = Math.min(26, Math.max(3, (impactStrength - 35) * 0.13));
-                if (!a.exploded) a.hp = Math.max(0, a.hp - dmg);
-                if (!b.exploded) b.hp = Math.max(0, b.hp - dmg);
+                const dmg = Math.min(22, Math.max(2, (impactStrength - 55) * 0.1));
+                if (!a.exploded && a === playerCar) a.hp = Math.max(0, a.hp - dmg);
+                if (!b.exploded && b === playerCar) b.hp = Math.max(0, b.hp - dmg);
 
                 sound.playCrash();
 
@@ -1314,13 +1434,13 @@
     }
 
     // =========================================================================
-    // 5. MISSIONS & GAME STATE
+    // 5. SHORT STREET MISSIONS & GAME STATE
     // =========================================================================
     const MISSIONS = [
       { id: 1, title: 'مأموریت ۱: خونه ستی اینا', desc: 'برو شمال میدان مرکزی و وارد خونه ستی اینا شو.', reward: 30000, type: 'visit_seti' },
       { id: 2, title: 'مأموریت ۲: خرید سلاح یا لباس', desc: 'به اسلحه‌فروشی یا بوتیک لباس آریاشهر سر بزن و یک خرید انجام بده.', reward: 40000, type: 'shop_buy' },
-      { id: 3, title: 'مأموریت ۳: گشت و درگیری خیابانی', desc: 'در خیابان‌های آریاشهر گشت بزن و چند جعبه پاداش جمع کن یا درگیر شو.', reward: 55000, type: 'street_action' },
-      { id: 4, title: 'مأموریت ۴: گم کردن پلیس', desc: 'اگر سطح تحت تعقیب بالا رفت، از دید پلیس فرار کن تا ستاره‌ها صفر شوند.', reward: 70000, type: 'lose_wanted' }
+      { id: 3, title: 'مأموریت ۳: کار سریع خیابونی', desc: '۲ جعبه پاداش جمع کن یا در درگیری خیابانی بجنگی.', reward: 45000, type: 'street_action' },
+      { id: 4, title: 'مأموریت ۴: تحویل بسته آریاشهر', desc: 'پیک سریع را تحویل بده یا سطح تعقیب پلیس را کم کن.', reward: 55000, type: 'delivery_or_escape' }
     ];
 
     const state = {
@@ -1334,6 +1454,7 @@
       weather: 'clear',
       missionIdx: 0,
       missionProgress: 0,
+      deliverySpot: null,
       unlockedWeapons: [true, true, false, false],
       ownedOutfits: { amber_classic: true },
       selectedOutfitId: 'amber_classic',
@@ -1372,7 +1493,16 @@
       if (el) el.textContent = text;
     }
 
+    function ensureMissionSpot() {
+      const m = MISSIONS[state.missionIdx];
+      if (!m || !state.player) return;
+      if (m.type === 'delivery_or_escape' && !state.deliverySpot) {
+        state.deliverySpot = findRoadSpot(mapData.grid, state.player.x, state.player.y, 260);
+      }
+    }
+
     function updateMissionUI() {
+      ensureMissionSpot();
       const m = MISSIONS[state.missionIdx] || MISSIONS[0];
       setTextById('missionTitle', m.title);
       setTextById('missionDesc', m.desc);
@@ -1383,6 +1513,7 @@
       const m = MISSIONS[state.missionIdx];
       if (!m) return;
       state.money += m.reward;
+      state.deliverySpot = null;
       sound.playPickup();
       showToast(`${m.title} انجام شد! +${m.reward.toLocaleString('fa-IR')} تومان`, 3200);
       state.missionIdx = (state.missionIdx + 1) % MISSIONS.length;
@@ -1402,6 +1533,7 @@
       state.weather = saved && saved.weather ? saved.weather : 'clear';
       state.missionIdx = saved && typeof saved.missionIdx === 'number' ? saved.missionIdx : 0;
       state.missionProgress = 0;
+      state.deliverySpot = null;
       state.selectedOutfitId = saved && saved.selectedOutfitId ? saved.selectedOutfitId : 'amber_classic';
       state.ownedOutfits = saved && saved.ownedOutfits ? Object.assign({ amber_classic: true }, saved.ownedOutfits) : { amber_classic: true };
       state.unlockedWeapons = Array.isArray(saved && saved.unlockedWeapons) ? saved.unlockedWeapons.slice(0, 4) : [true, true, false, false];
@@ -1428,6 +1560,9 @@
       state.pickups = [];
       state.rainDrops = [];
       state.encounterCooldown = 3.5;
+
+      sound.setSetiHouseMode(false);
+      setTextById('radioChannelLabel', `رادیو: ${sound.getCurrentChannel().label}`);
 
       state.vehicles.push(new VehicleEntity(30.5 * TILE_SIZE, 24.5 * TILE_SIZE, 0, 'paykan'));
 
@@ -1544,7 +1679,7 @@
 
     function damagePed(ped, amount, hitAngle, byPlayer = false) {
       if (ped.dead) return;
-      alertNearbyPedsToGunshot(ped.x, ped.y, byPlayer ? state.player : null, isFatalAmountHint(ped, amount));
+      alertNearbyPedsToGunshot(ped.x, ped.y, byPlayer ? state.player : null, ped.hp - amount <= 0);
       if (ped.role === 'player') {
         ped.regenDelay = 4.5;
         amount *= 0.35;
@@ -1624,10 +1759,6 @@
       }
     }
 
-    function isFatalAmountHint(ped, amount) {
-      return ped.hp - amount <= 0;
-    }
-
     function alertNearbyPedsToGunshot(gx, gy, sourcePed, isFatal = false) {
       const radius = isFatal ? 460 : 380;
       for (const p of state.peds) {
@@ -1665,12 +1796,13 @@
       shooter.muzzleFlash = 0.05;
       sound.playGunshot(w.id);
 
-      const muzzleX = shooter.x + Math.cos(shooter.angle) * 14;
-      const muzzleY = shooter.y + Math.sin(shooter.angle) * 14;
+      const muzzleX = shooter.x + Math.cos(shooter.angle) * 16;
+      const muzzleY = shooter.y + Math.sin(shooter.angle) * 16;
 
       if (w.id === 'fist') {
         for (const p of state.peds) {
           if (p.dead || p === shooter) continue;
+          if (p.role === 'civilian' && !isPlayer) continue;
           if (dist(shooter.x, shooter.y, p.x, p.y) <= w.range + 12) {
             damagePed(p, w.damage, shooter.angle, isPlayer);
             break;
@@ -1862,6 +1994,10 @@
     // =========================================================================
     function openInterior(house) {
       state.activeInterior = house;
+      if (house.id === 'seti_house') {
+        sound.setSetiHouseMode(true);
+      }
+
       const modal = document.getElementById('interiorModal');
       if (modal) modal.classList.remove('hidden');
 
@@ -1992,6 +2128,7 @@
 
     function closeInterior() {
       state.activeInterior = null;
+      sound.setSetiHouseMode(false);
       const modal = document.getElementById('interiorModal');
       if (modal) modal.classList.add('hidden');
       if (state.player) {
@@ -2000,7 +2137,7 @@
     }
 
     // =========================================================================
-    // 8. INPUTS, SIMULATION & REACTIVE NPC GUNSHOT AI
+    // 8. INPUTS, SIMULATION & REACTIVE NPC GUNSHOT AI (NO CIVILIAN SHOOTING)
     // =========================================================================
     const input = {
       keys: {},
@@ -2103,6 +2240,16 @@
       const btnSwitch = document.getElementById('btnSwitchWeapon');
       if (btnSwitch) btnSwitch.onclick = switchWeapon;
 
+      const btnRadio = document.getElementById('btnRadio');
+      if (btnRadio) {
+        btnRadio.onclick = () => {
+          sound.init();
+          const ch = sound.cycleChannel();
+          setTextById('radioChannelLabel', `رادیو: ${ch.label}`);
+          showToast(`کانال رادیو: ${ch.label}`, 1300);
+        };
+      }
+
       const btnExitInt = document.getElementById('btnExitInterior');
       if (btnExitInt) btnExitInt.onclick = closeInterior;
 
@@ -2175,7 +2322,7 @@
     function maintainWorldFlow(dt) {
       state.encounterCooldown -= dt;
       if (state.encounterCooldown <= 0) {
-        state.encounterCooldown = randRange(13, 21);
+        state.encounterCooldown = randRange(12, 19);
         const activePeds = state.peds.filter((p) => !p.dead).length;
         if (activePeds < 54) {
           spawnStreetEncounter();
@@ -2207,6 +2354,7 @@
       if (!state.running || state.activeInterior || !state.player) return;
 
       maintainWorldFlow(dt);
+      ensureMissionSpot();
       state.timeOfDay = (state.timeOfDay + dt * 0.14) % 24;
 
       if (state.drunkTimer > 0) {
@@ -2249,14 +2397,14 @@
         moveY /= moveLen;
       }
 
-      const drunkSwayX = state.drunkTimer > 0 ? Math.sin(timeSec * 3.4) * 0.45 : 0;
-      const drunkSwayY = state.drunkTimer > 0 ? Math.cos(timeSec * 2.9) * 0.45 : 0;
+      const drunkSwayX = state.drunkTimer > 0 ? Math.sin(timeSec * 3.4) * 0.42 : 0;
+      const drunkSwayY = state.drunkTimer > 0 ? Math.cos(timeSec * 2.9) * 0.42 : 0;
 
       if (state.playerCar && !state.player.dead) {
         const carControls = {
           gas: input.gasHeld || !!input.keys['ShiftLeft'] || !!input.keys['ShiftRight'] || !!input.keys['KeyW'] || !!input.keys['ArrowUp'],
           brake: input.brakeHeld || !!input.keys['KeyS'] || !!input.keys['ArrowDown'],
-          steer: moveX + drunkSwayX * 0.6
+          steer: moveX + drunkSwayX * 0.55
         };
         state.playerCar.update(dt, mapData.grid, carControls, true, state.particles, state.decals, () => {
           handleInteractAction();
@@ -2274,14 +2422,15 @@
 
           const isAiming = input.fireHeld || !!input.keys['Space'];
           const sprinting = !isAiming && (input.sprintHeld || !!input.keys['ShiftLeft'] || !!input.keys['ShiftRight']);
-          const speed = isAiming ? 88 : (sprinting ? 172 : 114);
+          const speed = isAiming ? 92 : (sprinting ? 176 : 120);
 
-          const effX = moveX + (moveLen > 0.08 ? drunkSwayX : 0);
-          const effY = moveY + (moveLen > 0.08 ? drunkSwayY : 0);
+          const effX = moveX + (moveLen > 0.06 ? drunkSwayX : 0);
+          const effY = moveY + (moveLen > 0.06 ? drunkSwayY : 0);
 
-          if (Math.hypot(effX, effY) > 0.08) {
+          if (Math.hypot(effX, effY) > 0.06) {
             const targetAng = Math.atan2(effY, effX);
-            state.player.angle = normalizeAngle(state.player.angle + normalizeAngle(targetAng - state.player.angle) * Math.min(1, dt * 15));
+            const turnRate = 1 - Math.exp(-18 * dt);
+            state.player.angle = normalizeAngle(state.player.angle + normalizeAngle(targetAng - state.player.angle) * turnRate);
             const vx = Math.cos(state.player.angle) * speed;
             const vy = Math.sin(state.player.angle) * speed;
             const nx = state.player.x + vx * dt;
@@ -2301,6 +2450,12 @@
           if (isAiming) {
             fireWeapon(state.player, true);
           }
+        }
+      }
+
+      if (state.deliverySpot && MISSIONS[state.missionIdx] && MISSIONS[state.missionIdx].type === 'delivery_or_escape') {
+        if (dist(state.player.x, state.player.y, state.deliverySpot.x, state.deliverySpot.y) < 34) {
+          completeMission();
         }
       }
 
@@ -2339,13 +2494,14 @@
         const hostileToPlayer = (p.role === 'gang' && dPlayer < 330 && !state.player.dead) ||
                                 (p.role === 'police' && state.wanted >= 1 && dPlayer < 390 && !state.player.dead);
 
+        // Gangsters and police NEVER target ordinary civilian NPCs
         let enemyTarget = null;
         if (hostileToPlayer) {
           enemyTarget = state.player;
         } else if (isArmedLawOrGang && p.panicTimer > 0) {
           let bestDist = 310;
           for (const other of state.peds) {
-            if (other.dead || other === p || other === state.player) continue;
+            if (other.dead || other === p || other === state.player || other.role === 'civilian') continue;
             if ((p.role === 'gang' && other.role === 'police') || (p.role === 'police' && other.role === 'gang')) {
               const od = dist(p.x, p.y, other.x, other.y);
               if (od < bestDist) {
@@ -2426,9 +2582,12 @@
           for (const v of state.vehicles) {
             if (v === state.playerCar && b.fromPlayer) continue;
             if (dist(b.x, b.y, v.x, v.y) < v.width * 0.85) {
-              v.hp = Math.max(0, v.hp - b.damage * 0.55);
-              if (v.hp <= 0) {
-                triggerVehicleExplosion(v, state.particles, v === state.playerCar);
+              // Only direct player fire damages vehicles so NPC gunfire never blows up cars
+              if (b.fromPlayer) {
+                v.hp = Math.max(0, v.hp - b.damage * 0.55);
+                if (v.hp <= 0) {
+                  triggerVehicleExplosion(v, state.particles, v === state.playerCar);
+                }
               }
               for (let k = 0; k < 3; k++) {
                 state.particles.push({
@@ -2447,6 +2606,8 @@
           for (const p of state.peds) {
             if (p.dead || p === b.owner) continue;
             if (p === state.player && state.playerCar) continue;
+            // Gangsters and police never hit ordinary civilian NPCs
+            if (!b.fromPlayer && p.role === 'civilian') continue;
             if (dist(b.x, b.y, p.x, p.y) < 15) {
               damagePed(p, b.damage, Math.atan2(b.vy, b.vx), b.fromPlayer);
               remove = true;
@@ -2475,7 +2636,7 @@
         if (state.wantedTimer <= 0) {
           state.wanted = Math.max(0, state.wanted - 1);
           state.wantedTimer = 14;
-          if (state.wanted === 0 && MISSIONS[state.missionIdx] && MISSIONS[state.missionIdx].type === 'lose_wanted') {
+          if (state.wanted === 0 && MISSIONS[state.missionIdx] && MISSIONS[state.missionIdx].type === 'delivery_or_escape') {
             completeMission();
           }
         }
@@ -2492,7 +2653,7 @@
       }
 
       // Smooth continuous camera tracking with ZERO walking camera shake
-      const camLerp = 1 - Math.exp(-9.0 * dt);
+      const camLerp = 1 - Math.exp(-10.5 * dt);
       let targetCamX = state.player.x;
       let targetCamY = state.player.y;
       if (!state.playerCar) {
@@ -2544,6 +2705,7 @@
       if (armorBar) armorBar.style.width = `${Math.max(0, Math.min(100, armorVal))}%`;
 
       setTextById('moneyText', `${state.money.toLocaleString('fa-IR')} تومان`);
+      setTextById('radioChannelLabel', sound.inSetiHouse ? 'موزیک: خونه ستی' : `رادیو: ${sound.getCurrentChannel().label}`);
 
       const stars = Math.floor(state.wanted);
       const starsEl = document.getElementById('wantedStars');
@@ -3066,6 +3228,16 @@
         }
       }
 
+      if (state.deliverySpot) {
+        const pulse = 0.65 + 0.35 * Math.sin(timeSec * 5);
+        ctx.save();
+        ctx.strokeStyle = '#34d399';
+        ctx.globalAlpha = pulse;
+        ctx.lineWidth = 3;
+        ctx.strokeRect(snapPx(state.deliverySpot.x) - 18, snapPx(state.deliverySpot.y) - 18, 36, 36);
+        ctx.restore();
+      }
+
       for (const hHouse of mapData.interiors) {
         const pulse = 0.65 + 0.35 * Math.sin(timeSec * 4.5);
         ctx.save();
@@ -3281,6 +3453,11 @@
       for (const hHouse of mapData.interiors) {
         mctx.fillStyle = hHouse.color;
         mctx.fillRect(Math.round(hHouse.doorX * scaleX) - 2, Math.round(hHouse.doorY * scaleY) - 2, 5, 5);
+      }
+
+      if (state.deliverySpot) {
+        mctx.fillStyle = '#34d399';
+        mctx.fillRect(Math.round(state.deliverySpot.x * scaleX) - 2, Math.round(state.deliverySpot.y * scaleY) - 2, 5, 5);
       }
 
       if (state.player) {
